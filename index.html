@@ -222,7 +222,7 @@ button.status.up:active{transform:scale(.95)}
 </head>
 <body>
 <header id="head">
-  <h1>作業<small id="sub">車を押すとカメラが開きます</small></h1><small id="ver" style="font-size:10px;opacity:.7">v47</small>
+  <h1>作業<small id="sub">車を押すとカメラが開きます</small></h1><small id="ver" style="font-size:10px;opacity:.7">v48</small>
   <button class="me" id="yb-open" type="button">💡要望</button>
   <button class="me" id="me">担当者</button>
 </header>
@@ -513,7 +513,7 @@ const HINT = {
   '損傷': '傷・へこみに近づいて。大きさがわかる1枚も',
 };
 const labelFor = (st, n) => st === '受付' ? (MUST[n] || '書類') : st === '入庫' ? (ANGLES[n] || '損傷') : '';
-const VERSION = '47';   // 直すたびに上げる。古い画面が残っていたら自動で読み直す
+const VERSION = '48';   // 直すたびに上げる。古い画面が残っていたら自動で読み直す
 const MAX_KB = 300, MAX_EDGE = 2048, PARALLEL = 5;
 
 const $ = s => document.querySelector(s);
@@ -1889,11 +1889,17 @@ async function saveProg(extra){
   } catch (err) {
     prog[key] = before;
     $('#sp-err').textContent = '記録できませんでした: ' + (err.message || err);
+    if ($('#s-prog').hidden) toast(`${c.no} の工程を記録できませんでした。もう一度押してください`);   // v48: 画面を閉じた後に失敗した時
   }
   if (spCar === c) renderSp();
   renderProg(); camStageChip();
 }
-$('#sp-btns').onclick = e => { const b = e.target.closest('.st-btn'); if (!b || b.getAttribute('aria-pressed') === 'true') return; saveProg({ stage: b.dataset.s }); };
+// v48: 工程を押したら記録して画面を閉じ、元の画面（進捗の一覧・撮影中ならカメラ）に戻る。カメラは開かない
+$('#sp-btns').onclick = e => {
+  const b = e.target.closest('.st-btn'); if (!b) return;
+  if (b.getAttribute('aria-pressed') !== 'true') saveProg({ stage: b.dataset.s });
+  $('#s-prog').hidden = true; spCar = null;
+};
 $('#sp-due').onchange = () => saveProg({ due: $('#sp-due').value });
 $('#sp-memo').onchange = () => saveProg({ memo: $('#sp-memo').value.trim() });
 $('#sp-close').onclick = () => { $('#s-prog').hidden = true; spCar = null; };
