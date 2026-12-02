@@ -222,7 +222,7 @@ button.status.up:active{transform:scale(.95)}
 </head>
 <body>
 <header id="head">
-  <h1>作業<small id="sub">車を押すとカメラが開きます</small></h1><small id="ver" style="font-size:10px;opacity:.7">v46</small>
+  <h1>作業<small id="sub">車を押すとカメラが開きます</small></h1><small id="ver" style="font-size:10px;opacity:.7">v47</small>
   <button class="me" id="yb-open" type="button">💡要望</button>
   <button class="me" id="me">担当者</button>
 </header>
@@ -513,7 +513,7 @@ const HINT = {
   '損傷': '傷・へこみに近づいて。大きさがわかる1枚も',
 };
 const labelFor = (st, n) => st === '受付' ? (MUST[n] || '書類') : st === '入庫' ? (ANGLES[n] || '損傷') : '';
-const VERSION = '46';   // 直すたびに上げる。古い画面が残っていたら自動で読み直す
+const VERSION = '47';   // 直すたびに上げる。古い画面が残っていたら自動で読み直す
 const MAX_KB = 300, MAX_EDGE = 2048, PARALLEL = 5;
 
 const $ = s => document.querySelector(s);
@@ -1006,12 +1006,15 @@ $('#rv-up').onclick = () => {
   relabel();
   held().forEach(s => {
     s.id = Date.now() + '_' + Math.random().toString(36).slice(2);
-    s.dataUrl = toJpeg(s.canvas, s.car && s.car.parts ? PARTS_KB : MAX_KB); s.canvas = null; s.state = 'wait';
+    if (s.canvas) { s.dataUrl = toJpeg(s.canvas, s.car && s.car.parts ? PARTS_KB : MAX_KB); freeCanvas(s.canvas); }
+    s.canvas = null; s.state = 'wait';
     queue.put({ id: s.id, no: s.no, car: s.car, stage: s.stage, label: s.label, thumb: s.thumb, dataUrl: s.dataUrl });
   });
   $('#review').hidden = true; closeCam(); pump(); showSending();
 };
-function drop(s){ const i = shots.indexOf(s); if (i >= 0) shots.splice(i, 1); }
+function drop(s){ const i = shots.indexOf(s); if (i >= 0) shots.splice(i, 1); freeCanvas(s.canvas); s.canvas = null; }
+// v47: iPhoneは画面の中に置ける画像（canvas）の量に上限がある。使い終わったらすぐ空にする
+function freeCanvas(c){ if (c) { c.width = 0; c.height = 0; } }
 // 消した分を詰めて、受付の3枚・入庫の8方向の名前を撮った順に付け直す
 function relabel(){
   ['受付', '入庫'].forEach(st => held().filter(s => s.stage === st).forEach((s, n) => { s.label = labelFor(st, n); }));
@@ -1037,21 +1040,36 @@ $('#c-gal').onclick = () => { if (cur && cur.pending) return toast('受付が終
 $('#roll').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   if (!files.length || !cur) return;
-  toast(`${files.length}枚を読み込んでいます…`);
-  for (const f of files) {
+  // v47: 大きい画像を何枚も手元に持つとiPhoneの上限（6枚前後）を超えて止まるので、
+  //      1枚ずつJPEGにしてから画像を捨て、次の写真を読む
+  const parts = !!cur.parts, edge = parts ? PARTS_EDGE : MAX_EDGE, kb = parts ? PARTS_KB : MAX_KB;
+  let ok = 0, ng = 0;
+  for (const [n, f] of files.entries()) {
+    toast(`写真を読み込んでいます… ${n + 1}／${files.length}枚`);
+    let url, cv, t;
     try {
-      const url = URL.createObjectURL(f);
-      const img = await new Promise((ok, ng) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ng; i.src = url; });
-      const r = Math.min(1, (cur.parts ? PARTS_EDGE : MAX_EDGE) / Math.max(img.naturalWidth, img.naturalHeight));
-      const cv = document.createElement('canvas');
+      url = URL.createObjectURL(f);
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const r = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
+      cv = document.createElement('canvas');
       cv.width = Math.round(img.naturalWidth * r); cv.height = Math.round(img.naturalHeight * r);
       cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-      URL.revokeObjectURL(url);
-      const t = document.createElement('canvas'); t.width = 640; t.height = Math.round(640 * cv.height / cv.width);
+      img.src = BLANK;
+      t = document.createElement('canvas'); t.width = 640; t.height = Math.round(640 * cv.height / cv.width);
       t.getContext('2d').drawImage(cv, 0, 0, t.width, t.height);
-      shots.push({ no: cur.no, car: cur, stage: 'その他', label: cur.parts ? '納品書' : '', canvas: cv, thumb: t.toDataURL('image/jpeg', .7), state: 'hold' });
-    } catch (err) { toast('読み込めない写真がありました'); }
+      const thumb = t.toDataURL('image/jpeg', .7);
+      const dataUrl = toJpeg(cv, kb);
+      if (thumb.length < 1000 || dataUrl.length < 1000) throw new Error('blank');   // 空の画像になった時
+      shots.push({ no: cur.no, car: cur, stage: 'その他', label: parts ? '納品書' : '', canvas: null, dataUrl, thumb, state: 'hold' });
+      ok++;
+    } catch (err) { ng++; }
+    finally {
+      if (url) URL.revokeObjectURL(url);
+      freeCanvas(cv); freeCanvas(t);
+    }
+    await new Promise(res => setTimeout(res, 30));   // 片付ける間をあける
   }
+  toast(ng ? `${ok}枚読み込みました（${ng}枚は読み込めませんでした）` : `${ok}枚読み込みました`);
   renderCam(); openReview();
 };
 // ---------- 過去の写真を速く出す ----------
@@ -1467,13 +1485,17 @@ function toJpeg(cv, kb){
   for (let round = 0; round < 6; round++) {
     for (const q of [0.85, 0.75, 0.65, 0.55]) {
       const d = c.toDataURL('image/jpeg', q);
-      if (d.length - 23 <= limit) return d;
+      if (d.length - 23 <= limit) { if (c !== cv) freeCanvas(c); return d; }
     }
     const n = document.createElement('canvas');
     n.width = Math.round(c.width * .8); n.height = Math.round(c.height * .8);
-    n.getContext('2d').drawImage(c, 0, 0, n.width, n.height); c = n;
+    n.getContext('2d').drawImage(c, 0, 0, n.width, n.height);
+    if (c !== cv) freeCanvas(c);   // 途中で作った小さい画像は使い終わったら空にする（v47）
+    c = n;
   }
-  return c.toDataURL('image/jpeg', 0.5);
+  const last = c.toDataURL('image/jpeg', 0.5);
+  if (c !== cv) freeCanvas(c);
+  return last;
 }
 
 // ---------- 作業メモ（ヤナセ車の追加作業・追加部品） ----------
